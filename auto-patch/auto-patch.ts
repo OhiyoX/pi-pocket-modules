@@ -74,8 +74,8 @@ export interface Row extends Patch {
     count: number;
     /** Backup copies kept for this file. */
     backups: number;
-    /** Where each replacement lands in the file now: its line, how often it appears, its first line. */
-    edits: { line?: number; count: number; preview: string }[];
+    /** Where each replacement lands in the file now: its line, how often it appears, and both sides of it. */
+    edits: { line?: number; count: number; preview: string; old: string; new: string }[];
     /** The first replacement that no longer fits, when one does not. */
     mismatch?: { index: number; preview: string; count: number };
 }
@@ -148,6 +148,8 @@ export default function createAutoPatch(
                     edits: edits.map((each, index) => ({
                         ...each,
                         preview: previewOf(patch.edits[index]!.old),
+                        old: patch.edits[index]!.old,
+                        new: patch.edits[index]!.new,
                     })),
                     ...(mismatch === undefined
                         ? {}

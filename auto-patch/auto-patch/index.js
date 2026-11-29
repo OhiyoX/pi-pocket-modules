@@ -54,7 +54,50 @@ export function stateNote(patch) {
 
 const MUTED = "color:var(--muted)";
 const SMALL = "font-size:.88em";
+
+/** How many rows of a diff the page draws before it says how many it left out. */
+const DIFF_ROWS = 60;
 const BUTTONS = "display:flex;gap:8px;flex-wrap:wrap;margin-top:10px";
+
+/** One diff row's colours: what the edit takes out, what it puts in, and what it leaves alone. */
+const ROWS = {
+    "-": "background:var(--err-soft)",
+    "+": "background:var(--ok-soft)",
+    " ": "",
+};
+
+/**
+ * The lines of one edit as a diff: the change with three lines around it, and how many lines are left out. Both
+ * sides come from the record itself, so the diff is the patch, not the file.
+ */
+export function diffOf(edit) {
+    const before = String(edit.old ?? "").split("\n");
+    const after = String(edit.new ?? "").split("\n");
+    let head = 0;
+
+    while (head < before.length && head < after.length && before[head] === after[head]) {
+        head += 1;
+    }
+
+    let tail = 0;
+
+    while (
+        tail < before.length - head &&
+        tail < after.length - head &&
+        before[before.length - 1 - tail] === after[after.length - 1 - tail]
+    ) {
+        tail += 1;
+    }
+
+    const rows = [
+        ...before.slice(Math.max(0, head - 3), head).map((text) => ({ mark: " ", text })),
+        ...before.slice(head, before.length - tail).map((text) => ({ mark: "-", text })),
+        ...after.slice(head, after.length - tail).map((text) => ({ mark: "+", text })),
+        ...before.slice(before.length - Math.min(tail, 3)).map((text) => ({ mark: " ", text })),
+    ];
+
+    return { rows: rows.slice(0, DIFF_ROWS), left: Math.max(0, rows.length - DIFF_ROWS) };
+}
 
 export default function setup(pocket) {
     const { html, useEffect, useState } = pocket;
@@ -95,22 +138,46 @@ export default function setup(pocket) {
         return edit.count === 0 ? "not found" : `×${edit.count}`;
     }
 
+    function Diff({ edit }) {
+        const { rows, left } = diffOf(edit);
+
+        if (rows.length === 0) {
+            return null;
+        }
+
+        return html`<div
+            style="margin:2px 0 0;border:1px solid var(--hair);border-radius:8px;overflow:hidden"
+        >
+            ${rows.map(
+                (row) => html`<div
+                    style=${`display:flex;gap:4px;padding:1px 8px;font:11px/1.55 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;${ROWS[row.mark]}`}
+                ><span style="flex:none;opacity:.55">${row.mark}</span><span style="min-width:0">${row.text || " "}</span></div>`,
+            )}
+            ${
+                left > 0 &&
+                html`<div style=${`padding:2px 8px;border-top:1px solid var(--hair);${MUTED};${SMALL}`}>
+                    … ${left} more ${left === 1 ? "line" : "lines"}
+                </div>`
+            }
+        </div>`;
+    }
+
     function Edits({ patch }) {
         if (patch.edits.length === 0) {
             return null;
         }
 
-        return html`<div style="display:flex;flex-direction:column;gap:2px;margin-top:6px">
+        return html`<div style="display:flex;flex-direction:column;gap:8px;margin-top:6px">
             ${patch.edits.map(
-                (edit, at) => html`<div style="display:flex;gap:8px;align-items:baseline;min-width:0">
-                    <span style=${`${MUTED};${SMALL};min-width:2.8em`}
-                        >L${edit.line ?? "—"}</span
-                    >
-                    ${
-                        editNote(edit) !== null &&
-                        html`<span style=${`color:var(--err);${SMALL};white-space:nowrap`}>${editNote(edit)}</span>`
-                    }
-                    <code style=${`${SMALL};overflow-wrap:anywhere;min-width:0`}>${edit.preview}</code>
+                (edit) => html`<div style="display:flex;flex-direction:column;min-width:0">
+                    <div style="display:flex;gap:8px;align-items:baseline">
+                        <span style=${`${MUTED};${SMALL}`}>L${edit.line ?? "—"}</span>
+                        ${
+                            editNote(edit) !== null &&
+                            html`<span style=${`color:var(--err);${SMALL};white-space:nowrap`}>${editNote(edit)}</span>`
+                        }
+                    </div>
+                    <${Diff} edit=${edit} />
                 </div>`,
             )}
         </div>`;
@@ -128,10 +195,15 @@ export default function setup(pocket) {
             }
             <${Edits} patch=${patch} />
             ${
-                patch.reversible === false &&
-                html`<p style=${`margin:4px 0 0;color:var(--err);${SMALL}`}>
-                    This patch cannot be taken back exactly, so Revert stays off. Register it again from the upstream file.
-                </p>`
+                patch.reversible === false
+                    ? html`<p style=${`margin:4px 0 0;color:var(--err);${SMALL}`}>
+                          This patch cannot be taken back exactly, so Revert stays off. Register it again from the upstream
+                          file.
+                      </p>`
+                    : patch.reversible === true &&
+                      html`<p style=${`margin:4px 0 0;${MUTED};${SMALL}`}>
+                          Revert puts the file back exactly as it was: the diff above, run backwards.
+                      </p>`
             }
             ${
                 patch.state === "applied" &&
